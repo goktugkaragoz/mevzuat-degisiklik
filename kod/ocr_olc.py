@@ -1,57 +1,28 @@
-# 2.2: OCR'ın harf hata oranını, doğru metni bilinen sayfalarda ölçer
+# 2.2-2.3: OCR'ın harf hata oranını, doğru metni bilinen sayfalarda ölçer
 import csv
 import html
 import random
 import re
-import time
 from collections import Counter
 
 import pypdfium2 as pdfium
-import requests
-from bs4 import BeautifulSoup, Comment
 from rapidfuzz import fuzz
 from rapidfuzz.distance import Levenshtein
 
+import aym
 import ocr
-from ortak import kimlik, klasor, proje, tablo_oku, tablo_yaz
+from ortak import klasor, proje, tablo_oku, tablo_yaz
 
-# Hangi ay, her karardan kaç sayfa
+# Hangi ay, kaçıncı sınav, her karardan kaç sayfa. Bir sınavın yanlışlarına bakıp
+# kural değiştirince o sayfalar aşağıdaki listeye geçer, yeni sınav yeni sayfalarla olur
 yil, ay = 2020, 1
-SAYFA = 2
+SINAV = 2
+SAYFA = 3
 # Kurallar bu listedeki sayfalara bakılarak yazıldı; ölçüme katılmaz
 gelistirme = proje / "sonuc" / "ocr_gelistirme_sayfalari.csv"
 kontrol = proje / "veri" / "kontrol"
 
-aym = "https://kararlarbilgibankasi.anayasa.gov.tr/api/core/public/search"
 okuyanlar = ["tesseract", "mac", "veri seti", "birleşik"]
-
-
-def aym_sor(**soru):
-    time.sleep(1)  # siteyi yormamak için bekle
-    yanit = requests.post(aym, json={"kararTipi": "BireyselBasvuru", "page": "0",
-                                     "size": "5", **soru}, headers=kimlik, timeout=60)
-    yanit.raise_for_status()
-    return yanit.json()["data"]
-
-
-def dogru_metin(basvuru_no):
-    """Kararın yazısını Anayasa Mahkemesi'nin sitesinden alır (bir kez indirir)."""
-    hedef = proje / "veri" / "aym" / (basvuru_no.replace("/", "-") + ".htm")
-    if not hedef.exists():
-        kararlar = [k for k in aym_sor(basvuruNo=basvuru_no) if k["basvuruNo"] == basvuru_no]
-        if len(kararlar) != 1:
-            return ""
-        icerik = aym_sor(id=kararlar[0]["id"])[0].get("icerik") or ""
-        hedef.parent.mkdir(parents=True, exist_ok=True)
-        hedef.write_text(icerik, encoding="utf-8")
-    sayfa = BeautifulSoup(hedef.read_text(encoding="utf-8"), "html.parser")
-    for parca in sayfa(["script", "style", "head", "xml"]):
-        parca.decompose()
-    for not_ in sayfa.find_all(string=lambda y: isinstance(y, Comment)):
-        not_.extract()
-    for blok in sayfa(["p", "br", "div", "td", "li", "h1", "h2", "h3"]):
-        blok.append(" ")
-    return " ".join(sayfa.get_text().split())
 
 
 def bolumu_bul(tam, okunan):
@@ -86,9 +57,9 @@ def en_yakin(belge, dogru):
     return min(adaylar, key=lambda aday: Levenshtein.distance(dogru, aday))
 
 
-def isaretler(kelimeler, supheliler):
+def isaretler(kelimeler):
     """Birleşik metnin her harfi için: şüpheli diye işaretlenmiş mi?"""
-    return [i in supheliler for i, k in enumerate(kelimeler) for _ in sade(k)]
+    return [supheli for _, k, supheli in kelimeler for _ in sade(k)]
 
 
 def kontrol_sayfasi(kalanlar):
@@ -109,32 +80,35 @@ def kontrol_sayfasi(kalanlar):
 if __name__ == "__main__":
     kararlar = {}
     for satir in tablo_oku().values():
-        no = re.search(r"(\d{4}/\d+) Başvuru Numaralı", satir["baslik"])
-        if no and satir["format"] == "PDF" and satir["tarih"].startswith(f"{yil}-{ay:02d}"):
-            kararlar[satir["dosya"]] = no.group(1)
+        tur, no = aym.karar_no(satir["baslik"]) or ("", "")
+        if (tur == "BireyselBasvuru" and satir["format"] == "PDF"
+                and satir["tarih"].startswith(f"{yil}-{ay:02d}")):
+            kararlar[satir["dosya"]] = no
     with gelistirme.open(encoding="utf-8-sig", newline="") as f:
         gorulen = {(s["dosya"], int(s["sayfa"])) for s in csv.DictReader(f, delimiter=";")}
 
     kontrol.mkdir(parents=True, exist_ok=True)
-    rastgele = random.Random(2020)  # aynı sayı, her çalıştırmada aynı sayfalar
+    rastgele = random.Random(2019 + SINAV)  # aynı sayı, her çalıştırmada aynı sayfalar
     tesseract, veri_seti = ocr.tesseract_ac(), ocr.veri_seti_oku(yil, ay)
     harf, hata, durumlar, sayfalar, kalanlar = 0, Counter(), Counter(), [], []
 
     for dosya, basvuru_no in sorted(kararlar.items()):
-        yol, tam = klasor(dosya) / dosya, dogru_metin(basvuru_no)
+        yol = klasor(dosya) / dosya
+        tam = " ".join(aym.karar_metni("BireyselBasvuru", basvuru_no).split())
         with pdfium.PdfDocument(yol) as pdf:  # kapak ve imza sayfaları dışarıda
             aralik = [n for n in range(2, len(pdf)) if (dosya, n) not in gorulen]
         for no in sorted(rastgele.sample(aralik, min(SAYFA, len(aralik)))):
             resim = ocr.sayfa_resmi(yol, no)
-            t, m = ocr.tesseract_oku(tesseract, resim), ocr.mac_oku(resim)
-            satirlar = ocr.satirlari_al(tesseract)
-            kelimeler, supheliler, yerler = ocr.birlestir(t, m, veri_seti.get(dosya))
+            parcalar = ocr.sayfa_oku(tesseract, resim)
+            sonuclar, yerler = ocr.birlestir(parcalar, veri_seti.get(dosya))
+            kelimeler = [k for parca in sonuclar for k in parca]
+            t, m = (" ".join(p[i] for p in parcalar) for i in (1, 2))
             dogru = bolumu_bul(tam, t)
             if not dogru:
                 print(f"{dosya} s.{no}: doğru metinde bulunamadı, ölçülmedi")
                 continue
 
-            d, b = sade(dogru), "".join(sade(k) for k in kelimeler)
+            d, b = sade(dogru), "".join(sade(k) for _, k, _ in kelimeler)
             okumalar = {"tesseract": sade(t), "mac": sade(m), "birleşik": b,
                         "veri seti": en_yakin(veri_seti.get(dosya, []), dogru)}
             sonuc = {ad: Levenshtein.distance(d, o) for ad, o in okumalar.items()}
@@ -149,7 +123,7 @@ if __name__ == "__main__":
             print(f"{dosya} s.{no}: {len(d)} harf, hata:",
                   ", ".join(f"{ad} {sonuc[ad]}" for ad in okuyanlar), f"| şüpheli {supheli}")
 
-            isaret = isaretler(kelimeler, supheliler)
+            isaret, satirlar = isaretler(kelimeler), ocr.tesseract_oku(tesseract, resim)[1]
             for ayni, d1, d2, b1, b2 in ocr.farklar(d, b):
                 if ayni:
                     continue
@@ -163,7 +137,7 @@ if __name__ == "__main__":
                     kontrol / f"{len(kalanlar)}.png")
 
     ek = f"{yil}-{ay:02d}.csv"
-    tablo_yaz(proje / "sonuc" / f"ocr_olcum_{ek}",
+    tablo_yaz(proje / "sonuc" / f"ocr_olcum{SINAV}_{ek}",
               ["dosya", "sayfa", "harf", *okuyanlar, "supheli"], sayfalar)
     tablo_yaz(kontrol / f"kalan_{ek}",
               ["dosya", "sayfa", "site", "okunan", "isaretli"], kalanlar)

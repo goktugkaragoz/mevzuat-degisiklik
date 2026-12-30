@@ -5,3 +5,4 @@ pillow==13.0.0
 pyobjc-framework-Vision==13.1
 rapidfuzz==4.0.1
 tesserocr==2.13.0
+opencv-python-headless==5.1.0.95
