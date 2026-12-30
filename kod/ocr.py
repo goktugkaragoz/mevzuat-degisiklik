@@ -286,7 +286,7 @@ def sayfa_oku(tesseract, resim):
     parcalar = []
 
     def oku(kesit, bitis, hucre=False):
-        if bos_mu(kesit):
+        if min(kesit.size) <= 2 or bos_mu(kesit):  # Mac bu kadar ince şeridi okumuyor
             parcalar.append((bitis, "", ""))
             return
         t, m = iki_oku(tesseract, kesit, hucre)

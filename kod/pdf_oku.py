@@ -1,6 +1,7 @@
 # 2.3: Bir ayın PDF belgelerini metne çevirir, sonucu hazır veri setiyle karşılaştırır
 import csv
 import re
+import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from functools import cache
@@ -77,7 +78,7 @@ def belge_oku(satir, isciler):
         sayfa = len(pdf)
     ozet = {"dosya": dosya, "tur": satir["tur"], "sayfa": sayfa}
 
-    karar = aym.karar_no(satir["baslik"])
+    karar = satir["cesit"] == "belge" and aym.karar_no(satir["baslik"])
     if karar and (metin := aym.karar_metni(*karar)):
         ozet |= {"kaynak": "AYM sitesi", "kelime": len(metin.split()), "supheli": 0,
                  "tablo": 0, "zor_sayfa": 0}
@@ -98,16 +99,18 @@ def eskiyi_oku(yol):
         return list(csv.DictReader(f, delimiter=";"))
 
 
-if __name__ == "__main__":
+def ayi_oku(cesit, sonuc, yer_dosyasi, yeniden=()):
+    """Ayın belgelerini ("belge") ya da eklerini ("ek") okur, metinleri ve özeti yazar."""
     metinler.mkdir(parents=True, exist_ok=True)
     tesseract(), veri_seti(yil, ay)  # indirilecek dosyalar işçilerden önce insin
     belgeler = [s for s in tablo_oku().values() if s["format"] == "PDF"
-                and s["cesit"] == "belge" and s["tarih"].startswith(f"{yil}-{ay:02d}")]
+                and s["cesit"] == cesit and s["tarih"].startswith(f"{yil}-{ay:02d}")]
+    sirasi = {s["dosya"]: i for i, s in enumerate(belgeler)}
 
-    # Yarıda kesilirse kaldığı belgeden sürer
-    yer_dosyasi = metinler / "farkli_okunanlar.csv"
+    # Yarıda kesilirse kaldığı belgeden sürer; "yeniden" istenenleri baştan okur
     ozetler, yerler = eskiyi_oku(sonuc), eskiyi_oku(yer_dosyasi)
     bitenler = {o["dosya"] for o in ozetler if (metinler / f"{o['dosya']}.txt").exists()}
+    bitenler -= set(yeniden)
     ozetler = [o for o in ozetler if o["dosya"] in bitenler]
     yerler = [y for y in yerler if y["dosya"] in bitenler]
 
@@ -119,18 +122,25 @@ if __name__ == "__main__":
             metin, ozet, farkli = belge_oku(satir, isciler)
             ozet |= karsilastir(metin.replace("[sayfa ", " ["), veri_seti(yil, ay).get(dosya))
             (metinler / f"{dosya}.txt").write_text(metin, encoding="utf-8")
-            ozetler.append(ozet)
-            yerler += farkli
+            ozetler = sorted([*ozetler, ozet], key=lambda o: sirasi[o["dosya"]])
+            yerler = sorted([*yerler, *farkli], key=lambda y: sirasi[y["dosya"]])
             tablo_yaz(sonuc, sutunlar, ozetler)
             tablo_yaz(yer_dosyasi, yer_sutunlari, yerler)
             print(f"{sira}/{len(belgeler)} {dosya}: {ozet['kaynak']}, {ozet['sayfa']} sayfa, "
                   f"{ozet['kelime']} kelime, {ozet['supheli']} şüpheli, "
-                  f"veri setiyle ortak %{ozet.get('ortak_yuzde', '-')}")
+                  f"veri setiyle ortak %{ozet.get('ortak_yuzde', '-')}", flush=True)
 
     print()
     for kaynak in ("AYM sitesi", "OCR"):
         grup = [o for o in ozetler if o["kaynak"] == kaynak]
+        if not grup:
+            continue
         kelime, supheli = (sum(int(o[s]) for o in grup) for s in ("kelime", "supheli"))
         print(f"{kaynak}: {len(grup)} belge, {sum(int(o['sayfa']) for o in grup)} sayfa, "
               f"{kelime} kelime, {supheli} şüpheli (%{100 * supheli / max(kelime, 1):.2f})")
     print("Metinler:", metinler)
+
+
+if __name__ == "__main__":
+    # Belge adı verilirse yalnız onlar yeniden okunur: pdf_oku.py 20200102-5.pdf
+    ayi_oku("belge", sonuc, metinler / "farkli_okunanlar.csv", sys.argv[1:])

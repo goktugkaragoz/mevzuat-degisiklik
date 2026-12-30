@@ -9,6 +9,7 @@ EN_KISA_SILIK = 100  # kısa tutulursa alt alta gelen 1 rakamları çizgi sanıl
 EN_KISA_NOKTALI = 300
 EN_KALIN_CIZGI = 9  # bundan kalın şerit çizgi değil yazıdır
 EN_KUCUK_HUCRE = 10
+EN_UZUN_KOPUK = 151  # çizginin silikleşen parçası en çok bu kadar olur
 PAY = 5  # hücre çizgiye kadar kesilir; yoksa virgülün kuyruğu gidiyor
 
 
@@ -83,6 +84,22 @@ def uzat(cizgi):
             | cv2.morphologyEx(cizgi, cv2.MORPH_CLOSE, dik(19)) & cv2.dilate(dikey, dik(37)))
 
 
+def kopru_yatay(resim, cizgi):
+    """Çizginin ortasında kalan silik parçayı bulur: iki yanı çizgi, arası benek benek."""
+    uzun = cv2.dilate(cv2.morphologyEx(cizgi, cv2.MORPH_OPEN, yan(EN_KISA_CIZGI)), dik(3))
+    ara = cv2.morphologyEx(uzun, cv2.MORPH_CLOSE, yan(EN_UZUN_KOPUK))
+    ara &= 1 - cv2.dilate(cizgi, dik(EN_KALIN_CIZGI))  # çizginin zaten olduğu yere dokunma
+    siyah, kopru = (resim < 235).astype(np.uint8), np.zeros_like(cizgi)
+    for (x1, y1, x2, y2), _, yeri in bolgeler(ara):
+        serit = siyah[max(0, y1 - 1):y2 + 1, x1:x2]
+        ustu, alti = siyah[max(0, y1 - 9):max(0, y1 - 3), x1:x2], siyah[y2 + 3:y2 + 9, x1:x2]
+        # Arada iz olmalı, altı üstü boş olmalı; yoksa orası yazı ya da gerçek boşluktur
+        if (x2 - x1 > 20 and y2 - y1 <= EN_KALIN_CIZGI and serit.any(axis=0).mean() > 0.3
+                and all(not y.size or y.mean() < 0.05 for y in (ustu, alti))):
+            kopru[y1:y2, x1:x2] |= yeri[y1:y2, x1:x2]
+    return kopru
+
+
 def hucreleri_bul(cizgi):
     """Çizgilerin çevrelediği boş kutuları verir."""
     boy, en = cizgi.shape
@@ -131,6 +148,7 @@ def tablolari_bul(sayfa):
         kesit = resim[y1:y2, x1:x2]
         gri_zemin = np.mean((kesit >= 150) & (kesit < 200)) > 0.03
         tablo |= ince_cizgiler(kesit, 150 if gri_zemin else 200, EN_KISA_SILIK)
+        tablo |= kopru_yatay(kesit, tablo) | kopru_yatay(kesit.T.copy(), tablo.T.copy()).T
         tablo |= uzat(tablo)
         hucreler = [(x1 + a - PAY, y1 + b - PAY, x1 + c + PAY, y1 + d + PAY)
                     for a, b, c, d in hucreleri_bul(tablo)]
