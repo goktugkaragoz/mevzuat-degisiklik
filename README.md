@@ -6,7 +6,7 @@ sınıflandıran ve ilgili dava dosyalarıyla eşleştiren bitirme projesi.
 Atatürk Üniversitesi, Bilgisayar Mühendisliği
 
 ## Durum
-Geliştirme aşamasında. Şu an: çalışma ortamı kuruldu.
+Geliştirme aşamasında. Şu an: Ocak 2020 belgeleri indirildi ve metne çevrildi.
 
 ## Kullanılan veri seti
 OCR sonuçlarını karşılaştırmak için Morfagen'in
