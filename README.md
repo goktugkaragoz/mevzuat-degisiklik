@@ -7,3 +7,11 @@ Atatürk Üniversitesi, Bilgisayar Mühendisliği
 
 ## Durum
 Geliştirme aşamasında. Şu an: çalışma ortamı kuruldu.
+
+## Kullanılan veri seti
+OCR sonuçlarını karşılaştırmak için Morfagen'in
+[Resmî Gazete 2005–2026](https://huggingface.co/datasets/morfagen/ResmiGazete_Jsonl)
+veri seti kullanılmaktadır. Lisansı
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/deed.tr): kaynak
+gösterilerek, yalnızca ticari olmayan amaçla kullanılabilir. Veri seti bu depoda
+yer almaz, kod çalışırken indirilir.
