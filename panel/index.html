@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mevzuat değişiklik paneli</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231b2a86'/><path d='M8 11h16M8 16h9M8 21h16' stroke='white' stroke-width='2.6' stroke-linecap='round'/><path d='M20 16h4' stroke='%23ffd84d' stroke-width='2.6' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="font.css">
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<a class="atla" href="#icerik">İçeriğe geç</a>
+<aside class="yan">
+  <a class="marka" href="#/"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 9h20M6 16h11M6 23h20"/><path class="im" d="M21 16h5"/></svg><span>Mevzuat <br>değişiklik paneli</span></a>
+  <nav aria-label="Ana menü">
+    <a href="#/" data-s="">Genel bakış</a>
+    <a href="#/ara" data-s="ara">Değişiklik ara</a>
+    <a href="#/ay" data-s="ay">Resmî Gazete</a>
+    <a href="#/mevzuatlar" data-s="mevzuatlar">Mevzuatlar</a>
+    <a href="#/veri" data-s="veri">Veri durumu</a>
+  </nav>
+  <p class="dip">Atatürk Üniversitesi<br>Bilgisayar Mühendisliği<br>bitirme tezi çalışması</p>
+</aside>
+<div class="govde">
+  <form class="arama" role="search">
+    <label for="soru" class="gizli">Mevzuat ya da madde ara</label>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+    <input id="soru" type="search" autocomplete="off" placeholder="Mevzuat, sayı ya da madde: İş Kanunu m.74" role="combobox" aria-expanded="false" aria-controls="oneri">
+    <button>Ara</button>
+    <ul id="oneri" role="listbox" hidden></ul>
+  </form>
+  <main id="icerik" tabindex="-1"><p class="bekle">Veriler açılıyor…</p></main>
+</div>
+<script src="veri/ozet.js"></script>
+<script src="veri/dizin.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>
