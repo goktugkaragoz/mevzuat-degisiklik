@@ -23,6 +23,8 @@ DPI = 300
 
 # İki OCR anlaşamazsa resim sırayla bunlarla düzeltilip yeniden okunur:
 # soluk yazıyı kalınlaştır, noktalı gölgeyi temizle, gölgeyi yumuşat
+# Minik yazılı yerlerde önce sayfanın daha büyük çizimine bakılır (300 yerine 600 nokta)
+KAT = 2
 SUZGECLER = [ImageFilter.MinFilter(3), ImageFilter.MedianFilter(3),
              ImageFilter.GaussianBlur(1.5)]
 
@@ -73,10 +75,22 @@ def temizle(yazi):
 
 # ---- 1) Okuyucular ----
 
-def sayfa_resmi(yol, no):
+def sayfa_resmi(yol, no, kat=1):
     """PDF'nin istenen sayfasını gri resme çevirir (ilk sayfa 1)."""
     with pdfium.PdfDocument(yol) as pdf:
-        return pdf[no - 1].render(scale=DPI / 72, grayscale=True).to_pil()
+        return pdf[no - 1].render(scale=kat * DPI / 72, grayscale=True).to_pil()
+
+
+def buyuk_resim(yol, no, resim, temiz):
+    """Sayfanın büyük çizimi; tablo çizgileri küçük resimde silindiyse burada da silinir."""
+    buyuk = sayfa_resmi(yol, no, KAT).resize((resim.width * KAT, resim.height * KAT))
+    once, sonra = np.array(resim), np.array(temiz)
+    silinen = ((sonra == 255) & (once < 255)).repeat(KAT, axis=0).repeat(KAT, axis=1)
+    cevrilen = ((sonra != once) & (sonra != 255)).repeat(KAT, axis=0).repeat(KAT, axis=1)
+    noktalar = np.array(buyuk)
+    noktalar[cevrilen] = 255 - noktalar[cevrilen]  # siyah zemine beyaz yazılmış başlıklar
+    noktalar[silinen] = 255
+    return Image.fromarray(noktalar)
 
 
 def tesseract_ac():
@@ -167,6 +181,15 @@ def anlasma(a, b):
     if not (a and b):
         return 0
     return Levenshtein.normalized_similarity(anahtar(a).split(), anahtar(b).split())
+
+
+def puan(a, b):
+    """İki okumanın anlaştığı kelime artı, anlaşamadığı eksi puandır.
+
+    Yalnız orana bakılırsa az kelime görüp anlaşan okuma kazanıyor, yazının yarısı kayboluyor.
+    """
+    kelime = max(len(a.split()), len(b.split()))
+    return (anlasma(a, b) - 0.1) * kelime
 
 
 def bos_mu(resim):
@@ -276,47 +299,78 @@ def sayiyi_oku(tesseract, resim, t, m):
     return tuple(max(x, key=x.count, default="") for x in (t_sayi, m_sayi))
 
 
-def sayfa_oku(tesseract, resim):
+def dik_yazi_mi(kesit):
+    """Hücre dar ve uzunsa içindeki yazı büyük olasılıkla yan çevrilmiştir."""
+    koyu = np.array(kesit) < 128
+    satir, sutun = np.flatnonzero(koyu.any(axis=1)), np.flatnonzero(koyu.any(axis=0))
+    return len(satir) and np.ptp(satir) > 1.5 * np.ptp(sutun) and np.ptp(satir) > 60
+
+
+def sayfa_oku(tesseract, resim, buyugu=None):
     """Sayfayı yukarıdan aşağıya okur; tabloları hücre hücre ayırır.
 
+    buyugu: temizlenmiş sayfayı alıp büyük çizimini veren işlev (yalnız gerekirse çağrılır).
     Döndürür: [(bitiş, tesseract, mac)]. bitiş, parçadan sonra ne geldiğidir:
     hücre bitince " | ", satır ya da yazı bitince yeni satır.
     """
     tablolar, temiz = tablolari_bul(resim)
-    parcalar = []
+    parcalar, buyuk, okunan = [], [], []  # okunan: okunmuş hücrelerin kutuları
+    olcut = puan if buyugu else anlasma  # 2.3'teki ayların sonucu değişmesin
+    ilk_temiz = temiz.copy()
 
-    def oku(kesit, bitis, hucre=False):
+    def buyuk_kesit(kutu, hucre):
+        if not buyuk:
+            buyuk.append(buyugu(ilk_temiz))
+        kesit = buyuk[0].crop([KAT * x for x in kutu])
+        if hucre:
+            return ImageOps.expand(kesit, 20 * KAT, 255)
+        x0, y0 = kutu[:2]
+        for x1, y1, x2, y2 in okunan:  # silinmezse tablo düz yazı olarak bir daha okunur
+            kesit.paste(255, [KAT * x for x in (x1 - x0, y1 - y0, x2 - x0, y2 - y0)])
+        return kesit
+
+    def oku(kesit, bitis, kutu, hucre=False):
         if min(kesit.size) <= 2 or bos_mu(kesit):  # Mac bu kadar ince şeridi okumuyor
             parcalar.append((bitis, "", ""))
             return
         t, m = iki_oku(tesseract, kesit, hucre)
-        for suzgec in SUZGECLER:
+        denenecek = [lambda s=s: kesit.filter(s) for s in SUZGECLER]
+        if buyugu:
+            denenecek.insert(0, lambda: buyuk_kesit(kutu, hucre))
+        if buyugu and hucre and dik_yazi_mi(kesit):
+            denenecek[:0] = [lambda: kesit.rotate(-90, expand=True),
+                             lambda: kesit.rotate(90, expand=True)]
+        for dene in denenecek:
             if anlasma(t, m) >= 0.85:
                 break
-            t2, m2 = iki_oku(tesseract, kesit.filter(suzgec), hucre)
-            if anlasma(t2, m2) > anlasma(t, m):
+            t2, m2 = iki_oku(tesseract, dene(), hucre)
+            if olcut(t2, m2) > olcut(t, m):
                 t, m = t2, m2
         parcalar.append((bitis, t, m))
 
     ust = 0
     for (_, y1, _, _), satirlar in tablolar:
         if y1 > ust:
-            oku(temiz.crop((0, ust, temiz.width, y1)), "\n")
+            kutu = (0, ust, temiz.width, y1)
+            oku(temiz.crop(kutu), "\n", kutu)
         # Kenara yapışık harfleri OCR atlıyor, hücrenin çevresine boşluk ekle
-        kesitler = [ImageOps.expand(temiz.crop(h), 20, 255) for s in satirlar for h in s]
+        kutular = [h for s in satirlar for h in s]
+        kesitler = [ImageOps.expand(temiz.crop(h), 20, 255) for h in kutular]
         bitisler = [" | " if h is not s[-1] else "\n" for s in satirlar for h in s]
         ilk = len(parcalar)
-        for kesit, bitis in zip(kesitler, bitisler, strict=True):
-            oku(kesit, bitis, True)
+        for kesit, bitis, kutu in zip(kesitler, bitisler, kutular, strict=True):
+            oku(kesit, bitis, kutu, True)
             parcalar[-1] = (bitis, *alt_alta_oku(tesseract, kesit, *parcalar[-1][1:]))
         for sutun in sayi_sutunlari(satirlar, parcalar[ilk:]):
             for i in sutun:
                 bitis, t, m = parcalar[ilk + i]
                 parcalar[ilk + i] = (bitis, *sayiyi_oku(tesseract, kesitler[i], t, m))
-        for hucre in (h for s in satirlar for h in s):
+        for hucre in kutular:
             temiz.paste(255, hucre)
+        okunan += kutular
         ust = max(ust, y1)  # hücrelerin dışında yazı kaldıysa sonraki kesitte okunur
-    oku(temiz.crop((0, ust, *temiz.size)), "\n")
+    kutu = (0, ust, *temiz.size)
+    oku(temiz.crop(kutu), "\n", kutu)
     return parcalar
 
 
@@ -449,7 +503,7 @@ def bent_mi(kelime, v):
     """Veri setinde "ı)" yazan yer "1)" gibi okunmuşsa bent harfidir."""
     return (len(kelime) == len(v) > 1 and v[-1] == kelime[-1] == ")"
             and all(a in BENT.get(b, "") + b
-                    for a, b in zip(kelime[:-1].lower(), v[:-1], strict=True)))
+                    for a, b in zip(kelime[:-1].replace("İ", "i").lower(), v[:-1], strict=True)))
 
 
 def sayi_sec(t, m, v):

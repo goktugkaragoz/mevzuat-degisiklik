@@ -79,7 +79,7 @@ def belge_oku(satir, isciler):
     ozet = {"dosya": dosya, "tur": satir["tur"], "sayfa": sayfa}
 
     karar = satir["cesit"] == "belge" and aym.karar_no(satir["baslik"])
-    if karar and (metin := aym.karar_metni(*karar)):
+    if karar and (metin := aym.karar_metni(*karar, satir["baslik"])):
         ozet |= {"kaynak": "AYM sitesi", "kelime": len(metin.split()), "supheli": 0,
                  "tablo": 0, "zor_sayfa": 0}
         return metin, ozet, []

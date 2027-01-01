@@ -35,8 +35,18 @@ def sor(tur, **soru):
                        "yeniden çalıştır (kaldığı yerden sürer)") from son
 
 
-def karar_metni(tur, no):
-    """Kararın yazısını verir (bir kez indirir); sitede yoksa boş döner."""
+def gun(yazi, once, sonra=""):
+    """Yazıdaki karar tarihini (gün, ay, yıl) olarak verir: "5/7/2018" ya da "05.07.2018"."""
+    tarih = re.search(once + r"(\d+)[./]+(\d+)[./]+(\d{4})" + sonra, yazi)
+    return tarih and tuple(map(int, tarih.groups()))
+
+
+def karar_metni(tur, no, baslik=""):
+    """Kararın yazısını verir (bir kez indirir); sitede yoksa boş döner.
+
+    Aynı esas numarası parti kapatma gibi "Değişik İşler" dosyalarında da kullanılıyor.
+    Sitedeki kararın tarihi Gazete'deki başlıkla aynı değilse o başka bir karardır.
+    """
     hedef = proje / "veri" / "aym" / (no.replace("/", "-") + ".htm")
     if tur != "BireyselBasvuru":  # numaralar türler arasında çakışabilir
         hedef = hedef.with_name(f"{tur}-{hedef.name}")
@@ -62,4 +72,7 @@ def karar_metni(tur, no):
     for hucre in sayfa("td"):
         hucre.append(" ")
     satirlar = (" ".join(s.split()) for s in sayfa.get_text().split("\n"))
-    return "\n".join(s for s in satirlar if s).lstrip("\ufeff \n")
+    metin = "\n".join(s for s in satirlar if s).lstrip("\ufeff \n")
+    if baslik and gun(baslik, "", " [Tt]arihli") != gun(metin, r"Karar Tarihi\s*:?\s*"):
+        return ""
+    return metin
